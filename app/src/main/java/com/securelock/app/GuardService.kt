@@ -34,10 +34,10 @@ class GuardService : AccessibilityService() {
 
     companion object {
         var inst: GuardService? = null
-        private val INFO_W = listOf(
-            "kaldır", "zorla durdur", "durmaya zorla", "uninstall", "force stop",
-            "devre dışı bırak", "disable", "uygulama bilgileri", "app info",
-            "verileri sil", "verileri temizle", "clear data", "clear storage", "depolamayı temizle"
+        // Secure Lock bilgi sayfasını tanıyan ipuçları (Kaldır, Durmaya zorla, Uygulama bilgileri ...)
+        private val CUE_W = listOf(
+            "kaldır", "uninstall", "durmaya zorla", "zorla durdur", "force stop",
+            "uygulama bilgileri", "app info"
         ).map { norm(it) }
         private val BTN_W = listOf(
             "kaldır", "durmaya zorla", "zorla durdur", "devre dışı bırak", "d. dışı bırak",
@@ -48,7 +48,7 @@ class GuardService : AccessibilityService() {
             "verileri sil", "verileri temizle", "clear data", "delete app data", "depolamayı temizle"
         ).map { norm(it) }
         private val ADMIN_W = listOf(
-            "cihaz yönet", "device admin", "devre dışı bırak ve kaldır", "deactivate"
+            "cihaz yönet", "device admin", "devre dışı bırak", "deactivate", "etkin cihaz yönet"
         ).map { norm(it) }
         private val UNIN_Q = listOf(
             "kaldırmak istiyor", "kaldırılsın mı", "want to uninstall", "uninstall this app", "yüklemesini kaldır"
@@ -75,6 +75,7 @@ class GuardService : AccessibilityService() {
     private var dumpPending = false
     private var scanPending = false
     private var lastSig = ""
+    private var lastMiss = ""
     private var protSet: Set<String> = emptySet()
     private var launchSet: Set<String> = emptySet()
     private var secCache: List<Sections.Sec> = emptyList()
@@ -156,7 +157,7 @@ class GuardService : AccessibilityService() {
         h.post(ticker)
         h.removeCallbacks(scanLoop)
         h.post(scanLoop)
-        logG("Bekci basladi")
+        logG("Bekci basladi (v3)")
     }
 
     override fun onInterrupt() {}
@@ -221,8 +222,6 @@ class GuardService : AccessibilityService() {
     // Koruma anahtarları artık dikkate alınmıyor: koruma hep açık, sadece "Kaldırmaya izin ver" penceresinde kapanır
     @Suppress("UNUSED_PARAMETER")
     private fun protOn(k: String): Boolean = true
-
-    private fun watching(): Boolean = true
 
     private fun noteGuard() {
         Store.p(this).edit().putLong("last_guard", System.currentTimeMillis()).apply()
@@ -488,10 +487,22 @@ class GuardService : AccessibilityService() {
 
     // ---------- gri orttu (Kaldir, Durmaya zorla ... dugmeleri) ----------
 
+    // Yazılarda Kaldır, Durmaya zorla, Uygulama bilgileri gibi ipuçlarından biri var mı
+    private fun hasCue(t: List<String>): Boolean {
+        for (s in t) {
+            if (s.length > 40) continue
+            for (c in CUE_W) {
+                if (s == c) return true
+                if (c.length >= 8 && s.contains(c)) return true
+            }
+        }
+        return false
+    }
+
     private fun isOurPage(r: AccessibilityNodeInfo): Boolean {
         val t = ArrayList<String>()
-        collect(r, t, 0)
-        return t.any { it == "secure lock" } && t.any { INFO_W.contains(it) }
+        collectN(r, t, 0, 400)
+        return t.any { it.contains("secure lock") } && hasCue(t)
     }
 
     private fun smallTexts(r: AccessibilityNodeInfo): List<String>? {
@@ -761,7 +772,6 @@ class GuardService : AccessibilityService() {
     // ---------- ayarlar sayfalari ve kaldirma korumasi ----------
 
     private fun pageGuard(pkg: String, e: AccessibilityEvent?): Boolean {
-        val mode = Policy.mode(this)
         val kp = Policy.katiProtect(this)
         if (kp && Store.feat(this, "k_allset") && pkg == "com.android.settings") {
             kick("Ayarlar kilitli", pkg)
@@ -777,17 +787,17 @@ class GuardService : AccessibilityService() {
         val t = ArrayList<String>()
         for (r in roots) {
             val part = ArrayList<String>()
-            collect(r, part, 0)
+            collectN(r, part, 0, 400)
             t.addAll(part)
         }
         if (t.isEmpty()) return false
         val open = Policy.uninstallOpen(this)
         val oursAny = t.any { it.contains("secure lock") }
-        val oursExact = t.any { it == "secure lock" }
+        val cue = hasCue(t)
 
         // Günlük: sayfa değiştikçe Ayarlar'ın ilk yazılarını kaydeder (kaçarsa nedenini görmek için)
         val sig = pkg.substringAfterLast('.') + ": " + t.take(6).joinToString(" / ") +
-            " | ours=" + oursExact + " win=" + roots.size
+            " | ours=" + oursAny + " cue=" + cue + " win=" + roots.size + " open=" + open
         if (sig != lastSig) {
             lastSig = sig
             logG(sig)
@@ -829,20 +839,28 @@ class GuardService : AccessibilityService() {
         ) {
             noteGuard()
             logG("ENGEL: cihaz yoneticisi penceresi")
+            performGlobalAction(GLOBAL_ACTION_BACK)
             kick("Kaldırma engelli", pkg)
             return true
         }
 
         // Secure Lock bilgi sayfası (Ayarlar, Cihaz bakımı): düğmeleri örter, sonra atar
-        if (oursExact) {
-            val hd = t.take(14).any { it == "secure lock" }
-            val info = t.any { INFO_W.contains(it) }
-            if (!open && (info || (hd && (kp || mode != 0)))) {
+        if (oursAny && cue) {
+            if (!open) {
                 noteGuard()
                 logG("ENGEL: Secure Lock sayfasi ($pkg)")
                 startMask()
                 kick("Secure Lock korumalı", pkg)
                 return true
+            }
+        }
+
+        // Secure Lock yazısı var ama hiçbir kural tutmadı: nedenini görmek için sayfanın yazılarını döker
+        if (oursAny && pkg.contains("settings")) {
+            val miss = t.take(12).joinToString("|")
+            if (miss != lastMiss) {
+                lastMiss = miss
+                logG("EKSIK TANIMA yazilar: " + t.take(70).joinToString(" / "))
             }
         }
 
@@ -879,8 +897,6 @@ class GuardService : AccessibilityService() {
         if (cd != null && cd.isNotEmpty()) out.add(norm(cd.toString()))
         for (i in 0 until n.childCount) collectN(n.getChild(i), out, d + 1, max)
     }
-
-    private fun collect(n: AccessibilityNodeInfo?, out: ArrayList<String>, d: Int) = collectN(n, out, d, 220)
 
     private fun buzz() {
         if (!Store.feat(this, "vib")) return
@@ -936,7 +952,7 @@ class GuardService : AccessibilityService() {
         h.postDelayed({ if (sectionStillOn(s)) leave() }, 1000)
     }
 
-    // Korumalı sayfa ya da pencereden at: Geri zinciri + Ana ekran, istenirse o uygulamanın işlemini kapat
+    // Korumalı sayfa ya da pencereden at: önce hemen Ana ekran, sonra Geri zinciri, istenirse o uygulamanın işlemini kapat
     private fun kick(msg: String, killPkg: String? = null) {
         if (busy) return
         val now = System.currentTimeMillis()
@@ -947,6 +963,7 @@ class GuardService : AccessibilityService() {
         Store.addAttempt(this)
         buzz()
         showCover("Korumalı", msg, "", 0, Store.randomLine(this))
+        performGlobalAction(GLOBAL_ACTION_HOME)
         leave()
         if (killPkg != null) {
             h.postDelayed({ kill(killPkg) }, 800)
