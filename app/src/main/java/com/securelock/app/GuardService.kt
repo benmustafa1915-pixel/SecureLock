@@ -34,7 +34,6 @@ class GuardService : AccessibilityService() {
 
     companion object {
         var inst: GuardService? = null
-        // Secure Lock bilgi sayfasını tanıyan ipuçları (Kaldır, Durmaya zorla, Uygulama bilgileri ...)
         private val CUE_W = listOf(
             "kaldır", "uninstall", "durmaya zorla", "zorla durdur", "force stop",
             "uygulama bilgileri", "app info"
@@ -70,10 +69,12 @@ class GuardService : AccessibilityService() {
     private var lastEnforce = 0L
     private var lastSec = 0L
     private var lastLaunch = 0L
+    private var lastGuardEvt = 0L
     private var cacheAt = 0L
     private var secAt = 0L
     private var dumpPending = false
     private var scanPending = false
+    private var logDirty = false
     private var lastSig = ""
     private var lastMiss = ""
     private var protSet: Set<String> = emptySet()
@@ -83,6 +84,7 @@ class GuardService : AccessibilityService() {
     private val unlockAt = HashMap<String, Long>()
     private val strikes = ArrayList<Long>()
     private val glog = ArrayList<String>()
+    private val kwAt = HashMap<String, Long>()
 
     // Gri örtüler (Kaldır, Durmaya zorla ... düğmelerinin üstü)
     private val masks = ArrayList<FrameLayout>()
@@ -99,19 +101,26 @@ class GuardService : AccessibilityService() {
     private val ticker = object : Runnable {
         override fun run() {
             Policy.refresh(this@GuardService)
+            try {
+                Filter.dnsKeep(this@GuardService)
+            } catch (x: Exception) {
+            }
             h.postDelayed(this, 15000)
         }
     }
 
-    // Olay gelmese de her yarım saniyede tüm pencerelere bakar (bölünmüş ekran dahil)
+    // Ayarlar penceresi yakın zamanda göründüyse tüm pencerelere bakar (bölünmüş ekran dahil), hafif tutuldu
     private val scanLoop = object : Runnable {
         override fun run() {
             try {
-                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                if (pm.isInteractive && !busy) scanAll()
+                val now = System.currentTimeMillis()
+                if (!busy && now - lastGuardEvt < 20000L) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    if (pm.isInteractive) scanAll()
+                }
             } catch (x: Exception) {
             }
-            h.postDelayed(this, 500)
+            h.postDelayed(this, 1200)
         }
     }
 
@@ -157,7 +166,7 @@ class GuardService : AccessibilityService() {
         h.post(ticker)
         h.removeCallbacks(scanLoop)
         h.post(scanLoop)
-        logG("Bekci basladi (v3)")
+        logG("Bekci basladi (v4)")
     }
 
     override fun onInterrupt() {}
@@ -227,12 +236,25 @@ class GuardService : AccessibilityService() {
         Store.p(this).edit().putLong("last_guard", System.currentTimeMillis()).apply()
     }
 
-    // Koruma günlüğü: Uygulama içi bölümler > Son incelemeyi göster'de görünür
+    // Koruma günlüğü: Uygulama içi bölümler > Son incelemeyi göster'de görünür (yazma geciktirilir, donmayı önler)
     private fun logG(s: String) {
         try {
             val t = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
             glog.add("$t $s")
             while (glog.size > 40) glog.removeAt(0)
+            if (!logDirty) {
+                logDirty = true
+                h.postDelayed({
+                    logDirty = false
+                    saveLog()
+                }, 1500)
+            }
+        } catch (x: Exception) {
+        }
+    }
+
+    private fun saveLog() {
+        try {
             Store.p(this).edit().putString("dump", "KORUMA GUNLUGU (en yeni altta)\n" + glog.joinToString("\n")).apply()
         } catch (x: Exception) {
         }
@@ -278,6 +300,7 @@ class GuardService : AccessibilityService() {
         }
 
         cache()
+        if (guardable(pkg)) lastGuardEvt = System.currentTimeMillis()
         if (!dumpPending && Store.p(this).getBoolean("dump_arm", false) &&
             !launchSet.contains(pkg) && !protSet.contains(pkg)
         ) {
@@ -288,13 +311,11 @@ class GuardService : AccessibilityService() {
         if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             if (busy) return
             val now = System.currentTimeMillis()
-            if (!guardable(pkg) && launchSet.contains(pkg)) {
-                launcherEvent(e)
-                return
-            }
+            if (!guardable(pkg) && launchSet.contains(pkg)) return
             if (pkg == current && !protSet.contains(pkg) && !launchSet.contains(pkg)) {
                 if (now - lastEnforce > 800) {
                     lastEnforce = now
+                    if (categoryBlock(pkg)) return
                     val b = Policy.blockInfo(this, pkg)
                     if (b.kind >= 2) {
                         enforce(pkg, pkg, b, "", null)
@@ -306,9 +327,13 @@ class GuardService : AccessibilityService() {
                     if (sectionGuard(pkg)) return
                 }
             }
-            if (guardable(pkg) && now - lastScan > 250) {
-                lastScan = now
-                pageGuard(pkg, e)
+            if (guardable(pkg)) {
+                if (now - lastScan > 250) {
+                    lastScan = now
+                    pageGuard(pkg, e)
+                }
+            } else if (!protSet.contains(pkg) && !launchSet.contains(pkg)) {
+                wordGuard(pkg, e)
             }
             return
         }
@@ -339,6 +364,7 @@ class GuardService : AccessibilityService() {
             }
             current = pkg
         }
+        if (categoryBlock(pkg)) return
         val b = Policy.blockInfo(this, pkg)
         if (b.kind >= 2) {
             enforce(pkg, pkg, b, "", null)
@@ -350,6 +376,65 @@ class GuardService : AccessibilityService() {
         }
         if (sectionGuard(pkg)) return
         h.postDelayed({ if (!busy && current == pkg) sectionGuard(pkg) }, 600)
+        h.postDelayed({ if (!busy && current == pkg) wordGuard(pkg, null) }, 900)
+    }
+
+    // ---------- filtreler: kategori ve kelime ----------
+
+    // Uygulama bir kategoriye aitse ve o kategorinin seviyesi açıksa engeller
+    private fun categoryBlock(pkg: String): Boolean {
+        var cb: Blk? = null
+        var cn: Filter.Cat? = null
+        for (cat in Filter.catsFor(this, pkg)) {
+            val x = Filter.blk(this, cat.id)
+            if (x.kind > 0 && (cb == null || x.kind > cb.kind)) {
+                cb = x
+                cn = cat
+            }
+        }
+        if (cb == null || cn == null) return false
+        if (cb.kind >= 2) {
+            enforce(Filter.key(cn.id), pkg, cb, cn.name, null)
+            return true
+        }
+        if (cb.kind == 1 && !isUnlocked(pkg)) {
+            if (isSplit()) kick("Bölünmüş ekran engelli") else lockApp(pkg)
+            return true
+        }
+        return false
+    }
+
+    // Ekranda görünen yazılarda (adres çubuğu, arama kutusu dahil) engelli kelime var mı
+    private fun wordGuard(pkg: String, e: AccessibilityEvent?) {
+        val now = System.currentTimeMillis()
+        val last = kwAt[pkg] ?: 0L
+        if (now - last < 1200L) return
+        kwAt[pkg] = now
+        if (!Filter.anyWordActive(this)) return
+        if (!Filter.scanScope(this, pkg)) return
+        val r = (if (e != null) rootOf(e) else rootFor(pkg)) ?: return
+        val t = ArrayList<String>()
+        collectVis(r, t, 0, 220)
+        if (t.isEmpty()) return
+        if (Filter.isStoreOrInstaller(pkg) && t.any { it.contains("secure lock") }) return
+        val hit = Filter.matchWord(this, pkg, t) ?: return
+        noteGuard()
+        logG("KELIME ENGELI: $hit ($pkg)")
+        kick("Engelli içerik: $hit", pkg)
+    }
+
+    private fun collectVis(n: AccessibilityNodeInfo?, out: ArrayList<String>, d: Int, max: Int) {
+        if (n == null || out.size >= max || d > 28) return
+        try {
+            if (n.isVisibleToUser) {
+                val t = n.text
+                if (t != null && t.isNotEmpty()) out.add(norm(t.toString().take(300)))
+                val cd = n.contentDescription
+                if (cd != null && cd.isNotEmpty()) out.add(norm(cd.toString().take(200)))
+            }
+        } catch (x: Exception) {
+        }
+        for (i in 0 until n.childCount) collectVis(n.getChild(i), out, d + 1, max)
     }
 
     // Ana ekranda Secure Lock simgesine basılı tutulursa Kaldır menüsü yerine blok ekranı
@@ -467,12 +552,11 @@ class GuardService : AccessibilityService() {
         return false
     }
 
-    // Tüm pencereleri tara: ayar sayfaları ve ana ekran menüsü
+    // Ayar sayfalarını tüm pencerelerde tara
     private fun scanAll() {
         if (busy) return
         cache()
         try {
-            for (r in windowRoots { launchSet.contains(it) && !guardable(it) }) launcherCheck(r)
             val pk = LinkedHashSet<String>()
             for (r in windowRoots { guardable(it) }) {
                 val p = r.packageName?.toString()
@@ -501,7 +585,7 @@ class GuardService : AccessibilityService() {
 
     private fun isOurPage(r: AccessibilityNodeInfo): Boolean {
         val t = ArrayList<String>()
-        collectN(r, t, 0, 400)
+        collectN(r, t, 0, 300)
         return t.any { it.contains("secure lock") } && hasCue(t)
     }
 
@@ -516,7 +600,7 @@ class GuardService : AccessibilityService() {
     private fun launcherEvent(e: AccessibilityEvent) {
         if (maskLoopOn || busy) return
         val now = System.currentTimeMillis()
-        if (now - lastLaunch < 300) return
+        if (now - lastLaunch < 400) return
         lastLaunch = now
         val r = rootOf(e) ?: return
         launcherCheck(r)
@@ -787,7 +871,7 @@ class GuardService : AccessibilityService() {
         val t = ArrayList<String>()
         for (r in roots) {
             val part = ArrayList<String>()
-            collectN(r, part, 0, 400)
+            collectN(r, part, 0, 300)
             t.addAll(part)
         }
         if (t.isEmpty()) return false
@@ -830,6 +914,16 @@ class GuardService : AccessibilityService() {
                 kick("Kaldırma engelli", pkg)
                 return true
             }
+            // VPN indirme: yükleyicide VPN ya da proxy geçen uygulama
+            if (!oursAny && Filter.active(this, "vpnword")) {
+                val hit = Filter.matchWord(this, pkg, t)
+                if (hit != null) {
+                    noteGuard()
+                    logG("ENGEL: yukleyicide VPN")
+                    kick("VPN yükleme engelli", pkg)
+                    return true
+                }
+            }
             return false
         }
 
@@ -868,6 +962,23 @@ class GuardService : AccessibilityService() {
         if (!pkg.contains("settings")) return false
         val head = t.take(5)
         if (head.take(2).any { it == "ayarlar" || it == "settings" }) return false
+
+        // Özel DNS ve VPN ayar sayfaları (Filtreler'deki kilit Sıkı ya da Katı ise)
+        if (Filter.blk(this, "dns").kind >= 2 &&
+            head.any { it.contains("özel dns") || it.contains("private dns") }
+        ) {
+            noteGuard()
+            logG("ENGEL: Ozel DNS sayfasi")
+            kick("DNS ayarı korumalı", pkg)
+            return true
+        }
+        if (Filter.blk(this, "vpn").kind >= 2 && head.any { it == "vpn" }) {
+            noteGuard()
+            logG("ENGEL: VPN sayfasi")
+            kick("VPN ayarı engelli", pkg)
+            return true
+        }
+
         for (pg in Pages.all) {
             if (head.none { pg.t.contains(it) }) continue
             val key = "pg:" + pg.id
