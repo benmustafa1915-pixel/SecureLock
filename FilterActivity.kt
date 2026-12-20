@@ -10,7 +10,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
@@ -44,12 +46,39 @@ class FilterActivity : Activity() {
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
         UI.useTheme(this)
-        if (System.currentTimeMillis() > Filter.authUntil) {
+        if (!Store.isSetup(this)) {
+            toast("Önce Secure Lock'u aç ve şifreleri belirle")
             finish()
             return
         }
-        Filter.authUntil = 0L
-        home()
+        if (System.currentTimeMillis() <= Filter.authUntil) {
+            Filter.authUntil = 0L
+            home()
+        } else {
+            login()
+        }
+    }
+
+    private fun login() {
+        val (v, col) = UI.page(this)
+        col.gravity = Gravity.CENTER_VERTICAL
+        col.addView(UI.tv(this, "Filtreler", 28f, UI.TXT, true))
+        val et = UI.input(this, "Yönetici şifresi", false)
+        col.addView(et, UI.lp(this, 20))
+        col.addView(UI.tv(this, "Doğru şifreyi yazınca otomatik açılır.", 13f, UI.DIM), UI.lp(this, 8))
+        var done = false
+        et.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                val t = s?.toString() ?: ""
+                if (!done && t.isNotEmpty() && Store.checkAdmin(this@FilterActivity, t)) {
+                    done = true
+                    home()
+                }
+            }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        show(v) { finish() }
     }
 
     override fun onStop() {
