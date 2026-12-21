@@ -85,6 +85,7 @@ class GuardService : AccessibilityService() {
     private val strikes = ArrayList<Long>()
     private val glog = ArrayList<String>()
     private val kwAt = HashMap<String, Long>()
+    private var lastVpnCheck = 0L
 
     // Gri örtüler (Kaldır, Durmaya zorla ... düğmelerinin üstü)
     private val masks = ArrayList<FrameLayout>()
@@ -103,6 +104,11 @@ class GuardService : AccessibilityService() {
             Policy.refresh(this@GuardService)
             try {
                 Filter.dnsKeep(this@GuardService)
+                if (!busy && Filter.active(this@GuardService, "vpn") && Filter.isVpnActive(this@GuardService)) {
+                    noteGuard()
+                    logG("ENGEL: aktif VPN baglantisi")
+                    kick("VPN bağlantısı engelli! VPN'i kapat.")
+                }
             } catch (x: Exception) {
             }
             h.postDelayed(this, 15000)
@@ -300,6 +306,24 @@ class GuardService : AccessibilityService() {
         }
 
         cache()
+        // Sistem VPN bağlantı izni penceresi (bilinmeyen / yeni VPN uygulamalarını da durdurur)
+        if (pkg == "com.android.vpndialogs" && Filter.active(this, "vpn")) {
+            noteGuard()
+            logG("ENGEL: VPN baglanti istegi penceresi")
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            kick("VPN başlatma engelli", pkg)
+            return
+        }
+        val vpnNow = System.currentTimeMillis()
+        if (!busy && vpnNow - lastVpnCheck > 5000L && Filter.active(this, "vpn")) {
+            lastVpnCheck = vpnNow
+            if (Filter.isVpnActive(this) && !pkg.contains("settings")) {
+                noteGuard()
+                logG("ENGEL: aktif VPN baglantisi ($pkg)")
+                kick("VPN bağlantısı engelli! VPN'i kapat.", pkg)
+                return
+            }
+        }
         if (guardable(pkg)) lastGuardEvt = System.currentTimeMillis()
         if (!dumpPending && Store.p(this).getBoolean("dump_arm", false) &&
             !launchSet.contains(pkg) && !protSet.contains(pkg)
@@ -915,7 +939,7 @@ class GuardService : AccessibilityService() {
                 return true
             }
             // VPN indirme: yükleyicide VPN ya da proxy geçen uygulama
-            if (!oursAny && Filter.active(this, "vpnword")) {
+            if (!oursAny && (Filter.active(this, "vpnword") || Filter.active(this, "vpn"))) {
                 val hit = Filter.matchWord(this, pkg, t)
                 if (hit != null) {
                     noteGuard()
@@ -972,10 +996,19 @@ class GuardService : AccessibilityService() {
             kick("DNS ayarı korumalı", pkg)
             return true
         }
-        if (Filter.blk(this, "vpn").kind >= 2 && head.any { it == "vpn" }) {
+        if (Filter.blk(this, "vpn").kind >= 1 && (
+                head.any { it == "vpn" || it.startsWith("vpn ") || it.contains("vpn profili") || it.contains("add vpn") || it.contains("vpn ekle") } ||
+                t.take(12).any {
+                    it.contains("vpn profili ekle") || it.contains("add vpn profile") ||
+                    it.contains("always-on vpn") || it.contains("her zaman acik vpn") ||
+                    it.contains("her zaman açık vpn") || it == "l2tp" || it.contains("ikev2")
+                }
+            )
+        ) {
             noteGuard()
-            logG("ENGEL: VPN sayfasi")
-            kick("VPN ayarı engelli", pkg)
+            logG("ENGEL: VPN ayar/ekleme sayfasi")
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            kick("VPN ayarı ve ekleme engelli", pkg)
             return true
         }
 
