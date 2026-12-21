@@ -43,7 +43,7 @@ class EventReceiver : BroadcastReceiver() {
         val a = intent.action
         if (a == Intent.ACTION_BOOT_COMPLETED || a == Intent.ACTION_MY_PACKAGE_REPLACED) {
             if (Policy.rawMode(context) != 0) Policy.schedule(context, Policy.remaining(context))
-            Policy.ensureAccessibility(context)
+            Policy.ensureAccessibility(context, a == Intent.ACTION_MY_PACKAGE_REPLACED)
         }
     }
 }
@@ -409,19 +409,30 @@ object Policy {
         c.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
     // Güncelleme veya yeniden başlatma sonrası Erişilebilirlik kapandıysa otomatik geri açar
-    fun ensureAccessibility(c: Context): Boolean {
+    fun ensureAccessibility(c: Context, forceToggle: Boolean = false): Boolean {
         if (!canSecure(c)) return false
         return try {
             val svc = c.packageName + "/" + GuardService::class.java.name
             val alt = c.packageName + "/.GuardService"
             val cur = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
             val list = cur.split(':').filter { it.isNotBlank() }.toMutableList()
-            if (list.none { it == svc || it == alt }) {
-                list.add(svc)
+            val already = list.any { it == svc || it == alt }
+            if (forceToggle && already && GuardService.inst == null) {
+                val without = list.filterNot { it == svc || it == alt }
                 Settings.Secure.putString(
                     c.contentResolver,
                     Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                    list.joinToString(":")
+                    without.joinToString(":")
+                )
+                Settings.Secure.putInt(c.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+            }
+            if (!already || (forceToggle && GuardService.inst == null)) {
+                val next = list.filterNot { it == svc || it == alt }.toMutableList()
+                next.add(svc)
+                Settings.Secure.putString(
+                    c.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    next.joinToString(":")
                 )
             }
             Settings.Secure.putInt(c.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
