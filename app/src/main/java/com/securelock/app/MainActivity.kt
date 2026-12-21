@@ -73,6 +73,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        Policy.ensureAccessibility(this, true)
         UI.useTheme(this)
         testResult()
         if (Store.isSetup(this) && selfBlockInfo() != null) {
@@ -1027,11 +1028,7 @@ class MainActivity : Activity() {
         col.addView(optBtn(back, "pass", "Şifreler") {
             gate("pass", "Şifreler") { passScreen() }
         }, UI.lp(this, 8))
-        col.addView(optBtn(back, "stats", "İstatistik") {
-            gate("stats", "İstatistik") { statsScreen() }
-        }, UI.lp(this, 8))
         col.addView(optBtn(back, "perms", "Kurulum ve izinler") { perms() }, UI.lp(this, 8))
-        col.addView(UI.button(this, "Modlar nasıl çalışır?") { modesInfo() }, UI.lp(this, 8))
         col.addView(
             UI.tv(this, "İpucu: Her düğmeye basılı tutarsan o öğe için ayrı seviye (Normal, Sıkı, Katı) koyabilirsin.", 12f, UI.DIM),
             UI.lp(this, 12)
