@@ -47,8 +47,18 @@ class FilterActivity : Activity() {
         window.navigationBarColor = Color.BLACK
         UI.useTheme(this)
         if (!Store.isSetup(this)) {
-            toast("Önce Secure Lock'u aç ve şifreleri belirle")
-            finish()
+            val (v0, col0) = UI.page(this)
+            col0.gravity = Gravity.CENTER_VERTICAL
+            col0.addView(UI.tv(this, "Önce Secure Lock'u kur", 24f, UI.TXT, true))
+            col0.addView(
+                UI.tv(this, "Şifreler henüz belirlenmemiş. Secure Lock'u açıp yönetici, Katı Mod ve kilit şifrelerini belirle, sonra Filtreler'i aç.", 14f, UI.DIM),
+                UI.lp(this, 10)
+            )
+            col0.addView(UI.button(this, "Secure Lock'u aç", UI.ACC) {
+                startActivity(Intent(this, MainActivity::class.java))
+                finish()
+            }, UI.lp(this, 18))
+            show(v0) { finish() }
             return
         }
         if (System.currentTimeMillis() <= Filter.authUntil) {
