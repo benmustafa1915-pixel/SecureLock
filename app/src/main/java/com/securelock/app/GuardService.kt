@@ -932,10 +932,11 @@ class GuardService : AccessibilityService() {
 
         if (pkg.contains("packageinstaller")) {
             val uninstall = t.any { it.contains("kaldir") || it.contains("uninstall") }
-            if (!open && oursAny && uninstall && protOn("p_uninst")) {
+            val update = t.any { it.contains("guncelle") || it.contains("update") || it.contains("yukle") || it.contains("install") }
+            if (!open && oursAny && (uninstall || update) && protOn("p_uninst")) {
                 noteGuard()
-                logG("ENGEL: yukleyici penceresi")
-                kick("Kaldırma engelli", pkg)
+                logG("ENGEL: yukleyici penceresi (kaldirma/guncelleme)")
+                kick(if (uninstall) "Kaldırma engelli" else "Güncelleme engelli", pkg)
                 return true
             }
             // VPN indirme: yükleyicide VPN ya da proxy geçen uygulama
