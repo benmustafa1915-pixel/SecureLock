@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <queries>
         <intent>
@@ -52,17 +53,11 @@
 
         <activity
             android:name=".FilterActivity"
-            android:exported="true"
+            android:exported="false"
             android:excludeFromRecents="true"
-            android:icon="@drawable/ic_launcher"
             android:label="Filtreler"
             android:launchMode="singleTask"
-            android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".LockActivity"
@@ -107,15 +102,5 @@
             </intent-filter>
         </receiver>
 
-        <receiver
-            android:name=".SecretReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.provider.Telephony.SECRET_CODE" />
-                <data
-                    android:host="7328"
-                    android:scheme="android_secret_code" />
-            </intent-filter>
-        </receiver>
     </application>
 </manifest>
