@@ -43,6 +43,7 @@ class EventReceiver : BroadcastReceiver() {
         val a = intent.action
         if (a == Intent.ACTION_BOOT_COMPLETED || a == Intent.ACTION_MY_PACKAGE_REPLACED) {
             if (Policy.rawMode(context) != 0) Policy.schedule(context, Policy.remaining(context))
+            Policy.ensureAccessibility(context)
         }
     }
 }
@@ -406,6 +407,29 @@ object Policy {
     }
     fun canSecure(c: Context) =
         c.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+
+    // Güncelleme veya yeniden başlatma sonrası Erişilebilirlik kapandıysa otomatik geri açar
+    fun ensureAccessibility(c: Context): Boolean {
+        if (!canSecure(c)) return false
+        return try {
+            val svc = c.packageName + "/" + GuardService::class.java.name
+            val alt = c.packageName + "/.GuardService"
+            val cur = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+            val list = cur.split(':').filter { it.isNotBlank() }.toMutableList()
+            if (list.none { it == svc || it == alt }) {
+                list.add(svc)
+                Settings.Secure.putString(
+                    c.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    list.joinToString(":")
+                )
+            }
+            Settings.Secure.putInt(c.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
 
     fun rawMode(c: Context) = Store.p(c).getInt("s_mode", 0)
 
