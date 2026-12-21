@@ -65,7 +65,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        // Ekran görüntüsü alınabilmesi için kapalı
+        // window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
     }
@@ -1015,6 +1016,10 @@ class MainActivity : Activity() {
         col.addView(optBtn(back, "sections", "Uygulama içi bölümler", "Uygulama içi bölümler (Shorts, Reels)") {
             sectionsScreen()
         }, UI.lp(this, 8))
+        col.addView(optBtn(back, "filters", "Filtreler (DNS, kelime, VPN)") {
+            Filter.authUntil = System.currentTimeMillis() + 60000L
+            startActivity(Intent(this, FilterActivity::class.java))
+        }, UI.lp(this, 8))
         col.addView(optBtn(back, "self", "Kendime blok") { selfScreen() }, UI.lp(this, 8))
         col.addView(optBtn(back, "custom", "Özelleştirme") {
             gate("custom", "Özelleştirme") { customScreen() }
@@ -1584,21 +1589,7 @@ class MainActivity : Activity() {
             Store.setFeat(this, "gray", on)
         }, UI.lp(this, 6))
         col.addView(UI.tv(this, "Gri tonlama için ayrıca izin gerekir (Kurulum ve izinler).", 12f, UI.DIM), UI.lp(this, 4))
-        col.addView(optSwitch(back, "f_hide", "Simgeyi ana menüden gizle", Store.feat(this, "hide")) { on ->
-            if (on) {
-                confirm(
-                    "Simge gizlensin mi?",
-                    "Simge ana menüden kalkar. Açmak için telefon uygulamasında *#*#7328#*#* tuşla. Önce kodun çalıştığından emin ol. Çalışmazsa Ayarlar > Erişilebilirlik > Yüklü uygulamalar > Secure Lock yolundan girersin. Samsung ana ekranı eski simgeyi bir süre gösterebilir, telefonu yeniden başlatınca kalkar.",
-                    { h.post { customScreen() } }
-                ) {
-                    Store.setFeat(this, "hide", true)
-                    iconHidden(true)
-                }
-            } else {
-                Store.setFeat(this, "hide", false)
-                iconHidden(false)
-            }
-        }, UI.lp(this, 12))
+
         show(v)
     }
 
@@ -1728,8 +1719,8 @@ class MainActivity : Activity() {
             "Etkinleştir"
         ) { adminRequest() }
         row(
-            "Gri tonlama izni (isteğe bağlı)", Policy.canSecure(this),
-            "Sadece gri tonlama için. Bugjaeger kabuğunda çalıştır:\npm grant com.securelock.app android.permission.WRITE_SECURE_SETTINGS",
+            "Gri tonlama ve DNS filtresi izni", Policy.canSecure(this),
+            "Gri tonlama ve Özel DNS filtresi için. Bugjaeger kabuğunda çalıştır:\npm grant com.securelock.app android.permission.WRITE_SECURE_SETTINGS",
             null
         ) {}
         if (Policy.adminActive(this)) {
